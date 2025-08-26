@@ -1,0 +1,192 @@
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local LAG_FREEZE_DURATION = 0.3
+local UPDATE_INTERVAL = 0.1
+
+-- Store data for lag effect
+local charData = {}
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "CrashGui"
+screenGui.Parent = player:WaitForChild("PlayerGui")
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 250, 0, 120)
+frame.Position = UDim2.new(0.5, -125, 0.5, -60)
+frame.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+frame.BorderSizePixel = 0
+frame.Parent = screenGui
+local dragging = false
+local dragInput
+local dragStart
+local startPos
+
+local function update(input)
+local delta = input.Position - dragStart
+frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+
+frame.InputBegan:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseButton1 then
+dragging = true
+dragStart = input.Position
+startPos = frame.Position
+
+input.Changed:Connect(function()
+if input.UserInputState == Enum.UserInputState.End then
+dragging = false
+end
+end)
+end
+end)
+
+frame.InputChanged:Connect(function(input)
+if input.UserInputType == Enum.UserInputType.MouseMovement then
+dragInput = input
+end
+end)
+
+local UserInputService = game:GetService("UserInputService")
+UserInputService.InputChanged:Connect(function(input)
+if input == dragInput and dragging then
+update(input)
+end
+end)
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, 0, 0, 40)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "CRASH SERVER"
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 28
+titleLabel.TextColor3 = Color3.new(1, 0, 0)
+titleLabel.Parent = frame
+local countdownLabel = Instance.new("TextLabel")
+countdownLabel.Size = UDim2.new(1, 0, 0, 30)
+countdownLabel.Position = UDim2.new(0, 0, 0, 80)
+countdownLabel.BackgroundTransparency = 1
+countdownLabel.Text = ""
+countdownLabel.Font = Enum.Font.GothamBold
+countdownLabel.TextSize = 24
+countdownLabel.TextColor3 = Color3.new(1, 1, 1)
+countdownLabel.Parent = frame
+local crashButton = Instance.new("TextButton")
+crashButton.Size = UDim2.new(1, -40, 0, 40)
+crashButton.Position = UDim2.new(0, 20, 0, 40)
+crashButton.Text = "Start Crash"
+crashButton.Font = Enum.Font.GothamBold
+crashButton.TextSize = 20
+crashButton.TextColor3 = Color3.new(1, 1, 1)
+crashButton.BackgroundColor3 = Color3.fromRGB(180, 30, 30)
+crashButton.Parent = frame
+local function disableButton()
+crashButton.Text = "Running..."
+crashButton.Active = false
+crashButton.AutoButtonColor = false
+crashButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+end
+local function setAnimSpeed(humanoid, speed)
+if humanoid and humanoid:FindFirstChildOfClass("Animator") then
+for _, track in pairs(humanoid.Animator:GetPlayingAnimationTracks()) do
+track:AdjustSpeed(speed)
+end
+end
+end
+
+local function applyLagEffect(character)
+local hrp = character:FindFirstChild("HumanoidRootPart")
+local humanoid = character:FindFirstChildOfClass("Humanoid")
+if not hrp or not humanoid then return end
+
+charData[character] = {
+positions = {},
+lastUpdate = 0,
+freezeTimer = 0,
+rubberbandBack = false,
+}
+
+local data = charData[character]
+
+-- Update positions periodically
+local function updatePositions(dt)
+data.lastUpdate = data.lastUpdate + dt
+if data.lastUpdate >= UPDATE_INTERVAL then
+data.lastUpdate = 0
+table.insert(data.positions, hrp.CFrame)
+if #data.positions > 10 then
+table.remove(data.positions, 1)
+end
+end
+end
+local conn
+conn = RunService.RenderStepped:Connect(function(dt)
+if not hrp.Parent or humanoid.Health <= 0 then
+if conn then
+conn:Disconnect()
+charData[character] = nil
+end
+return
+end
+
+updatePositions(dt)
+
+if data.freezeTimer > 0 then
+data.freezeTimer = data.freezeTimer - dt
+humanoid.WalkSpeed = 0
+setAnimSpeed(humanoid, 0)
+return
+elseif data.freezeTimer <= 0 and data.rubberbandBack then
+if #data.positions > 0 then
+hrp.CFrame = data.positions[1]
+table.remove(data.positions, 1)
+end
+humanoid.WalkSpeed = 16
+setAnimSpeed(humanoid, 1)
+
+if #data.positions == 0 then
+data.rubberbandBack = false
+end
+return
+else
+if #data.positions > 0 then
+hrp.CFrame = hrp.CFrame:Lerp(data.positions[#data.positions], 0.3)
+end
+humanoid.WalkSpeed = 16
+setAnimSpeed(humanoid, 1)
+end
+if data.freezeTimer <= 0 and math.random() < 0.01 then
+data.freezeTimer = 0.3
+data.rubberbandBack = true
+end
+end)
+
+character.AncestryChanged:Connect(function(_, parent)
+if not parent and conn then
+conn:Disconnect()
+charData[character] = nil
+end
+end)
+end
+local function startLagEffect()
+for _, otherPlayer in pairs(Players:GetPlayers()) do
+if otherPlayer ~= player and otherPlayer.Character then
+applyLagEffect(otherPlayer.Character)
+end
+if otherPlayer ~= player then
+otherPlayer.CharacterAdded:Connect(applyLagEffect)
+end
+end
+end
+local function kickPlayer()
+player:Kick("ERROR CODE 77")
+end
+local function countdownTimer(seconds)
+for i = seconds, 0, -1 do
+countdownLabel.Text = "Server crashing in "..i.." seconds..."
+wait(1)
+end
+kickPlayer()
+end
+crashButton.MouseButton1Click:Connect(function()
+disableButton()
+startLagEffect()
+coroutine.wrap(countdownTimer)(30)
+end)
